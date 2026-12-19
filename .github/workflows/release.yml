@@ -63,7 +63,7 @@ jobs:
         run: |
           $files = @("DeepSkyStacker.exe", "DeepSkyStacker_CLI.exe", "DeepSkyStacker-onedir.zip", "DeepSkyStacker_CLI-onedir.zip")
           $lines = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash "dist/$f" -Algorithm SHA256).Hash.ToLower(), $f }
-          $lines | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii -NoNewline
+          $lines | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
 
       - name: 上传构建产物（workflow_dispatch 时也能下载）
         uses: actions/upload-artifact@v4
