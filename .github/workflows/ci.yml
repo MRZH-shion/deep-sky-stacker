@@ -24,7 +24,7 @@ jobs:
 
       - name: 语法与静态检查
         run: |
-          python -m pyflakes src/astro_stack_gui.py tools/build_objects.py tools/build_db_narrow.py
+          python -m pyflakes src/astro_stack_gui.py src/astro_stack_core.py tools/build_objects.py tools/build_db_narrow.py
           python -c "import ast; ast.parse(open('src/astro_stack_gui.py', encoding='utf-8').read())"
 
       - name: 冒烟测试

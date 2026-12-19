@@ -7,6 +7,18 @@
 
 ## [未发布]
 
+### 修复
+- 加权叠加的二阶矩未乘权重导致方差估计偏差（三条路径统一为加权矩 w_mean_var）
+- 两遍叠加的局部归一化只作用于第二遍、阈值未按增益 a 缩放；GPU 路径补上局部归一化（1/4 降采样拟合）
+- 星点数不足 400 时配准会因 NaN 进 cKDTree 崩溃（稀疏星场），已过滤
+- 读取 raw_pattern 自动识别 RGGB/GRBG/GBRG/BGGR；位深按 white_level 缩放；X-Trans 明确报错
+
+### 新增
+- 每帧质量报告 `<输出>_frames.csv`（星点数/背景/噪声/锐度/权重/used）
+- 合成 CFA 帧测试 tests/test_stacking.py（三条叠加路径 + LN 一致 + GPU 回退 + 稀疏星场），15 项测试全部进 CI
+- .github/workflows/release.yml：推 tag 自动构建并发布四个包
+- 纯数值函数拆到 src/astro_stack_core.py（22 个函数）
+- tetra3 固定到提交 f9fa2eb9a32a5efc529e2d86f0b59f35b1e9028d
 ### 新增
 - 线程数改为按内存自动（0=自动，`--mem-gb` 可指定预算）；新增单元测试与端到端回归（`tests/`，CI 每次跑）
 - 修正局部归一化的反变换方向（此前把增益/偏移反着用），修复后 300 帧噪声 −2.3%，改回默认开

@@ -138,6 +138,11 @@ def run_case(frames, stack_mode, weights=None, cpu_override=None, **kw):
             G.decode = orig_decode
             G.frame_weights = orig_frame_weights
             G.Pipeline._demosaic = orig_dem
+        csvp = os.path.join(tmp, "out_frames.csv")
+        if os.path.exists(csvp):
+            with open(csvp, "r", encoding="utf-8-sig") as fh:
+                cap["csv"] = fh.read()
+        pipe.test_csv = cap.get("csv", "")
         return cap["st"], logs, pipe
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -271,5 +276,18 @@ def test_sparse_starfield_registration():
     assert okline and "6/6" in okline[0], okline
     return "稀疏星场（~36 颗）配准 6/6 帧"
 
+
+
+def test_quality_report_csv():
+    frames = make_frames(n=6, seed=9)
+    st, logs, pipe = run_case(frames, "onepass", weights=None, kappa=3.0, threads=1)
+    txt = getattr(pipe, "test_csv", "")
+    lines = [ln for ln in txt.strip().splitlines() if ln]
+    assert len(lines) == 1 + len(frames), "应有表头 + %d 行，实际 %d" % (len(frames), len(lines))
+    head = lines[0]
+    for col in ("frame", "file", "stars", "bg_median", "noise", "sharpness", "weight", "used"):
+        assert col in head, "缺列 " + col
+    assert any("每帧质量报告" in m for m in logs)
+    return "CSV 表头 + %d 帧（%d 列）" % (len(frames), len(head.split(",")))
 
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

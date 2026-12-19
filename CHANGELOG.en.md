@@ -7,6 +7,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Weighted second moments were not weighted, biasing the variance estimate (unified as w_mean_var across all three paths)
+- Two-pass local normalisation only applied in pass 2 and did not scale the threshold by gain a; GPU path now applies LN too (quarter-resolution fit)
+- Registration crashed on sparse star fields (NaN slots fed to cKDTree)
+- CFA layout is read from raw_pattern (RGGB/GRBG/GBRG/BGGR); bit depth from white_level; X-Trans raises a clear error
+
+### Added
+- Per-frame quality report `<output>_frames.csv` (stars / background / noise / sharpness / weight / used)
+- Synthetic CFA frame tests tests/test_stacking.py (three stacking paths + LN parity + GPU fallback + sparse field), 15 tests in CI
+- .github/workflows/release.yml: tag push builds and publishes four packages automatically
+- Pure numeric helpers split into src/astro_stack_core.py (22 functions)
+- tetra3 pinned to commit f9fa2eb9a32a5efc529e2d86f0b59f35b1e9028d
 ### Added
 - Thread count now derives from available memory (0 = auto, `--mem-gb` sets the budget);
   unit tests and an end-to-end regression added under `tests/`, run by CI

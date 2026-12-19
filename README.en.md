@@ -30,6 +30,7 @@ can be left on auto.
 | Registration | Star detection + triangle-invariant matching + similarity transform (shift / rotation / scale) |
 | Stacking | Two-pass κσ rejection, single-pass online rejection, GPU (CuPy, hand-written Catmull-Rom) |
 | Stack quality | Per-frame weights from star count / noise / sharpness, plus local normalisation (`--no-ln` to disable); thread count adapts to available memory |
+| Quality report | Per-frame stars / background / noise / sharpness / weight / used flag in `<output>_frames.csv` |
 | Colour calibration | `--color-cal` neutralises the background per channel; aimed at the linear TIFF people keep for their own post-processing |
 | Light pollution | Per-frame LP removal, Background2D (mesh + structure protection), polynomial, RBF |
 | Denoising | Luminance: à trous wavelet; chroma: wavelet chroma denoise (both light/medium/strong) |
@@ -45,7 +46,8 @@ can be left on auto.
 ```
 deep-sky-stacker/
 ├─ src/
-│   └─ astro_stack_gui.py      main program (GUI + CLI, single file)
+│   ├─ astro_stack_gui.py      main program (GUI + CLI)
+│   └─ astro_stack_core.py     pure numeric helpers (star detect / match / LN / memory)
 ├─ tests/
 │   ├─ run_tests.py            test entry point (unit + optional end-to-end)
 │   ├─ test_units.py           unit tests for pure functions and numeric stages
