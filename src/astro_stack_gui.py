@@ -377,11 +377,23 @@ def frame_weights(quals):
     return (w / w.mean()).astype(np.float32)
 
 
-def ln_correct(plane, ref_mean, block=64, deg=1, max_gain=0.08, min_change=0.01):
-    """局部归一化（保守版）：拟合 ref ≈ a*plane + b，只做整体增益/偏移校正。
+def w_mean_var(S, Q, C, xp=np):
+    """由加权一阶/二阶矩恢复均值与标准差。
+
+    S = Σw·x, Q = Σw·x², C = Σw（Q 必须同样乘权重，否则 var 是错的）。
+    xp 可传 cupy，同一套公式在 GPU 上用。
+    """
+    c = xp.maximum(C, 1.0)
+    m = S / c
+    var = xp.maximum(Q / c - m.astype(xp.float64) ** 2, 0)
+    return m, xp.sqrt(var)
+
+
+def ln_params(plane, ref_mean, block=64, deg=1, max_gain=0.08, min_change=0.01):
+    """拟合 ref ≈ a*plane + b，返回 (a, b)；不值得校正时返回 None。
 
     只在中部 70% 区域取样——旋转/平移后边缘是 nearest 填充，中位数不可靠，
-    拿边缘去拟合会把伪影当亮度差异。增益限制在 1±max_gain，变化太小直接跳过。
+    拿边缘去拟合会把伪影当亮度差异。增益限制在 1±max_gain。
     """
     h, w = plane.shape
     y0, y1 = int(h * 0.15), int(h * 0.85)
@@ -401,11 +413,11 @@ def ln_correct(plane, ref_mean, block=64, deg=1, max_gain=0.08, min_change=0.01)
     ps = np.array(ps, np.float64)
     rs = np.array(rs, np.float64)
     if ps.size < 8:
-        return plane
+        return None
     ok = np.isfinite(ps) & np.isfinite(rs) & (ps > 0)
     ps, rs = ps[ok], rs[ok]
     if ps.size < 8:
-        return plane
+        return None
     hi = np.percentile(rs, 80)          # 只用偏暗的块，避开星云
     keep = rs <= hi
     if keep.sum() >= 8:
@@ -413,13 +425,29 @@ def ln_correct(plane, ref_mean, block=64, deg=1, max_gain=0.08, min_change=0.01)
     A = np.polyfit(ps, rs, min(deg, 1))
     a, b = float(A[0]), float(A[1])
     if not np.isfinite(a) or not np.isfinite(b) or a <= 0:
-        return plane
+        return None
     a = float(np.clip(a, 1.0 - max_gain, 1.0 + max_gain))
     ref_med = float(np.median(rs))
     b = float(np.clip(b, -0.03 * ref_med, 0.03 * ref_med))
     if abs(a - 1.0) < min_change and abs(b) < 1.0:
-        return plane
-    return (plane * a + b).astype(np.float32)      # ref = a*plane + b
+        return None
+    return a, b
+
+
+def ln_correct(plane, ref_mean, block=64, deg=1, max_gain=0.08, min_change=0.01,
+               return_gain=False):
+    """局部归一化（保守版）：应用 ref ≈ a*plane + b，只做整体增益/偏移校正。
+
+    return_gain=True 时返回 (校正后的平面, a)；a=1 表示没有校正。
+    两遍叠加用 a 把噪声阈值换算到校正后的尺度（方差按 a^2 缩放）。
+    """
+    prm = ln_params(plane, ref_mean, block=block, deg=deg,
+                    max_gain=max_gain, min_change=min_change)
+    if prm is None:
+        return (plane, 1.0) if return_gain else plane
+    a, b = prm
+    out = (plane * a + b).astype(np.float32)      # ref = a*plane + b
+    return (out, a) if return_gain else out
 
 
 def color_balance(rgb, q=30.0, max_gain=2.0):
@@ -2256,25 +2284,28 @@ class Pipeline(object):
                                              order=warp_ord, mode='nearest',
                                              prefilter=(warp_ord > 1))
                     wf = float(wts[pos]) if wts is not None else 1.0
+                    ln_a = 1.0
+                    if use_ln and k > 1:
+                        # 参考 = 此前帧的运行均值。第一帧没有参考，跳过。
+                        m_ref = S[pi] / np.maximum(C[pi], 1.0)
+                        w, ln_a = ln_correct(w, m_ref, return_gain=True)
                     if k > warm:
                         # 均值/σ 每 8 帧刷新一次：在线统计变化很慢，对剔除结果影响
                         # 可忽略，但省掉每帧 4 个平面 × 6M 像素的除法/开方/临时数组
                         if msd[pi] is None or (k - msd_k[pi]) >= 8:
-                            m = S[pi] / np.maximum(C[pi], 1.0)
-                            var = Q[pi] / np.maximum(C[pi], 1.0) - m.astype(np.float64) ** 2
-                            msd[pi] = (m, np.maximum(np.sqrt(np.maximum(var, 0)), 1e-3))
+                            m, sd_ = w_mean_var(S[pi], Q[pi], C[pi])
+                            msd[pi] = (m, np.maximum(sd_, 1e-3))
                             msd_k[pi] = k
                         m, sd = msd[pi]
-                        if use_ln:
-                            w = ln_correct(w, m)
-                        gm = np.abs(w - m) <= o.kappa * sd
+                        gm = np.abs(w - m) <= o.kappa * sd * ln_a
                         S[pi] += np.where(gm, w * wf, 0.0)
                         C[pi] += gm * wf
-                        Q[pi] += np.where(gm, w, 0.0).astype(np.float64) ** 2
+                        # 二阶矩也要乘权重：var = Q/C - m^2 才等于 Σwf(w-m)^2 / Σwf
+                        Q[pi] += np.where(gm, w, 0.0).astype(np.float64) ** 2 * wf
                     else:
                         S[pi] += w * wf
                         C[pi] += wf
-                        Q[pi] += w.astype(np.float64) ** 2
+                        Q[pi] += w.astype(np.float64) ** 2 * wf
                 with plock:
                     pdone[0] += 1
                     self.prog(0.48 + 0.46 * pdone[0] / nframes,
@@ -2369,8 +2400,7 @@ class Pipeline(object):
             return a
 
         warp_ord = _warp_order(o)
-        if getattr(o, "local_norm", True):
-            self.log("GPU 叠加暂不做局部归一化(只做质量加权)")
+        use_ln = bool(getattr(o, "local_norm", True))
         nworker = max(2, min(6, int(o.threads)))
         k = 0
         with ThreadPoolExecutor(max_workers=nworker) as ex:
@@ -2400,17 +2430,24 @@ class Pipeline(object):
                     g = cp.asarray(pl)
                     w = self._gpu_warp(g, Mrc, off, grids[pi], order=warp_ord)
                     if k > warm:
-                        m = S[pi] / cp.maximum(C[pi], 1.0)
-                        var = Q[pi] / cp.maximum(C[pi], 1.0) - m.astype(cp.float64) ** 2
-                        sd = cp.sqrt(cp.maximum(var, 0)).astype(cp.float32)
+                        m, sd_ = w_mean_var(S[pi], Q[pi], C[pi], cp)
+                        sd = sd_.astype(cp.float32)
+                        if use_ln:
+                            # 参考平面与当前帧都在 GPU 上，取 1/4 降采样回 CPU 拟合参数
+                            # （ln_params 只用分块中位数，1/4 采样便宜 16 倍）
+                            # block 也按 1/4 缩放（16*4=64，与 CPU 路径的一致）
+                            _prm = ln_params(cp.asnumpy(w[::4, ::4]).astype(np.float32),
+                                             cp.asnumpy(m[::4, ::4]).astype(np.float32), block=16)
+                            if _prm is not None:
+                                w = w * cp.float32(_prm[0]) + cp.float32(_prm[1])
                         gm = cp.abs(w - m) <= o.kappa * cp.maximum(sd, 1e-3)
                         S[pi] += cp.where(gm, w * wf, 0.0)
                         C[pi] += gm * wf
-                        Q[pi] += cp.where(gm, w, 0.0).astype(cp.float64) ** 2
+                        Q[pi] += cp.where(gm, w, 0.0).astype(cp.float64) ** 2 * wf
                     else:
                         S[pi] += w * wf
                         C[pi] += wf
-                        Q[pi] += w.astype(cp.float64) ** 2
+                        Q[pi] += w.astype(cp.float64) ** 2 * wf
                 if k % 10 == 0:
                     self.prog(0.48 + 0.46 * k / nframes, "叠加(GPU) %d/%d" % (k, nframes))
         out = [cp.asnumpy(S[pi] / cp.maximum(C[pi], 1.0)) for pi in range(4)]
@@ -2621,7 +2658,8 @@ class Pipeline(object):
 
         # 配准
         ref_pos = n // 2
-        ref_xy = stars[ref_pos].astype(np.float64)
+        _rx = stars[ref_pos].astype(np.float64)
+        ref_xy = _rx[np.isfinite(_rx[:, 0])]   # 没检满 400 颗时尾部是 NaN，不能喂给 cKDTree
         Ms = np.tile(np.eye(2), (n, 1, 1))
         ts = np.zeros((n, 2))
         ok = np.zeros(n, bool)
@@ -2635,6 +2673,7 @@ class Pipeline(object):
             if not good[pos]:
                 continue
             tgt = stars[pos].astype(np.float64)
+            tgt = tgt[np.isfinite(tgt[:, 0])]
             res = None
             prevs = [p for p in range(max(0, pos - 4), pos) if ok[p]]
             if prevs:
@@ -2665,6 +2704,7 @@ class Pipeline(object):
             for pos in bad:
                 self.check()
                 tgt = stars[pos].astype(np.float64)
+                tgt = tgt[np.isfinite(tgt[:, 0])]
                 near = gp[np.argmin(np.abs(gp - pos))]
                 res = None
                 for rad in (80.0, 50.0, 30.0, 15.0):
@@ -2673,6 +2713,7 @@ class Pipeline(object):
                         break
                 if res is None:
                     src = stars[near].astype(np.float64)
+                    src = src[np.isfinite(src[:, 0])]
                     r = match_stars(src, tgt, max_stars=200, min_inliers=15)
                     if r is not None:
                         res = refine_match(src, tgt, r[0], r[1], radius=4.0)
@@ -2731,13 +2772,16 @@ class Pipeline(object):
                                                  prefilter=(warp_ord > 1))
                         if clip:
                             if use_ln:
-                                w = ln_correct(w, mean[pi])
-                            gm = np.abs(w - mean[pi]) <= o.kappa * sd[pi]
+                                w, ln_a = ln_correct(w, mean[pi], return_gain=True)
+                            else:
+                                ln_a = 1.0
+                            # 校正后 w' = a*w + b，噪声尺度也按 a 缩放
+                            gm = np.abs(w - mean[pi]) <= o.kappa * sd[pi] * ln_a
                             accs[ci]["sum"][pi] += np.where(gm, w * wf, 0.0)
                             accs[ci]["cnt"][pi] += gm * wf
                         else:
                             accs[ci]["sum"][pi] += w * wf
-                            accs[ci]["sq"][pi] += w.astype(np.float64) ** 2
+                            accs[ci]["sq"][pi] += w.astype(np.float64) ** 2 * wf
                     with plock:
                         pdone[0] += 1
                         f0 = 0.48 if not clip else 0.71
@@ -2756,8 +2800,11 @@ class Pipeline(object):
                     Q[pi] += a_["sq"][pi]
             if clip:
                 return np.stack([S[pi] / np.maximum(C[pi], 1.0) for pi in range(4)]).astype(np.float32)
-            mean_v = np.stack([S[pi] / nframes for pi in range(4)]).astype(np.float32)
-            var = np.stack([np.maximum(Q[pi] / nframes - (S[pi] / nframes).astype(np.float64) ** 2, 0)
+            # 权重和按实际参与叠加的帧算（被剔除的帧不应摊薄均值）
+            wsum = float(np.sum(wts[idx])) if wts is not None else float(nframes)
+            wsum = max(wsum, 1e-6)
+            mean_v = np.stack([S[pi] / wsum for pi in range(4)]).astype(np.float32)
+            var = np.stack([np.maximum(Q[pi] / wsum - (S[pi] / wsum).astype(np.float64) ** 2, 0)
                             for pi in range(4)])
             return mean_v, np.sqrt(var).astype(np.float32)
 

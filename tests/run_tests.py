@@ -29,16 +29,24 @@ def run_unit():
     import test_units as T
 
     fails = []
-    for fn in T.TESTS:
-        name = fn.__name__
-        t0 = time.time()
-        try:
-            msg = fn() or ""
-            print("  [ok]   %-34s %5.2fs  %s" % (name, time.time() - t0, msg))
-        except Exception as e:  # noqa
-            fails.append((name, e))
-            print("  [FAIL] %-34s %5.2fs  %r" % (name, time.time() - t0, e))
-            traceback.print_exc()
+    modules = [T]
+    try:
+        import test_stacking as S
+        modules.append(S)
+    except Exception as e:  # noqa
+        fails.append(("import test_stacking", e))
+        print("  [FAIL] 无法导入 test_stacking: %r" % (e,))
+    for mod in modules:
+        for fn in mod.TESTS:
+            name = fn.__name__
+            t0 = time.time()
+            try:
+                msg = fn() or ""
+                print("  [ok]   %-34s %5.2fs  %s" % (name, time.time() - t0, msg))
+            except Exception as e:  # noqa
+                fails.append((name, e))
+                print("  [FAIL] %-34s %5.2fs  %r" % (name, time.time() - t0, e))
+                traceback.print_exc()
     return fails
 
 
