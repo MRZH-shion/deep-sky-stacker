@@ -21,7 +21,7 @@ Python 写的，有图形界面也能命令行跑，可以打包成单文件 exe
 
 | 模块 | 能力 |
 |---|---|
-| 输入 | Sony ARW，也支持 DNG / CR2 / NEF（走 LibRaw）；亮场 / 暗场 / 平场 |
+| 输入 | Sony ARW，也支持 DNG / CR2 / NEF（走 LibRaw）；2×2 Bayer 四种排列按 `raw_pattern` 自动识别；亮场 / 暗场 / 平场 |
 | 校准 | 主暗场 4σ 裁剪平均；主平场按 CFA 四个通道分别归一 |
 | 配准 | 星点检测 + 三角不变量匹配 + 相似变换（平移 / 旋转 / 缩放） |
 | 叠加 | 两遍 κσ 剔除、单遍在线剔除、GPU（CuPy，手写 Catmull-Rom） |
@@ -44,20 +44,19 @@ deep-sky-stacker/
 │   └─ astro_stack_gui.py      主程序（图形界面 + 命令行，单文件）
 ├─ tests/
 │   ├─ run_tests.py            测试入口（单元 + 可选端到端）
-│   └─ test_units.py           纯函数与数值流程的单元测试
+│   ├─ test_units.py           纯函数与数值流程的单元测试
+│   └─ test_stacking.py        合成 CFA 帧的端到端测试（三条叠加路径）
 ├─ tools/
 │   ├─ build_objects.py        从 OpenNGC 生成 data/objects.json
 │   └─ build_db_narrow.py      生成窄视场星表库
 ├─ data/
 │   ├─ objects.json            278 个深空天体（CC BY-SA 4.0）
-│   ├─ dsso_database.npz       中视场星表库（10°–30°）
-│   ├─ dsso_narrow.npz         窄视场星表库（4°–8°）
-│   └─ README.md               数据来源与许可是谁
+│   └─ README.md               数据来源与许可（星表 npz 不进仓库，见 Release）
 ├─ docs/
 │   ├─ 使用说明.txt             每个参数影响什么（详细）
 │   ├─ manual.en.md            同一份手册的英文版
 │   ├─ README.txt              参数速查与实测数据
-│   └─ images/                 README 用的功能例图（10 张）
+│   └─ images/                 README 用的功能例图（13 张，含中英各一套）
 ├─ LICENSES/                   第三方许可全文（12 个）
 ├─ .github/                    Issue 模板 + CI
 ├─ requirements.txt
@@ -232,7 +231,7 @@ GPU 模式需要额外准备 `gpu_runtime/` 目录（CuPy + CUDA 运行库），
 git clone https://github.com/MRZH-shion/deep-sky-stacker.git
 cd deep-sky-stacker
 pip install -r requirements.txt
-pip install git+https://github.com/esa/tetra3@master
+pip install git+https://github.com/esa/tetra3@f9fa2eb9a32a5efc529e2d86f0b59f35b1e9028d
 ```
 
 `tetra3`（星场盲解）没有发布到 PyPI，必须从源码装，所以单独一行。
@@ -332,6 +331,8 @@ GPU 模式需要额外的 `gpu_runtime/`（CuPy + CUDA 运行库），仓库不�
 - 星场识别只覆盖 **4°~30°** 对角视场；更窄/更宽的视场请用手动指定目标
 - 去星是传统算法（非 AI），过曝带大光晕的亮星可能残留
 - 密星场（银河广角）建议用"缩星"而不是"去星"
+- CFA 只支持 2×2 Bayer（RGGB/GRBG/GBRG/BGGR）；X-Trans 等排列会明确报错而非算错
+- 不读取黑电平，背景零点靠暗场或后续扣除；位深按 RAW 的 white_level 缩放
 
 ---
 

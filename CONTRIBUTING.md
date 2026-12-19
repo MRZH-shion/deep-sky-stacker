@@ -16,7 +16,7 @@ python src/astro_stack_gui.py --selftest
 python src/astro_stack_gui.py --help
 ```
 
-- 依赖：`pip install -r requirements.txt`，另外 `pip install git+https://github.com/esa/tetra3@master`（tetra3 不在 PyPI）
+- 依赖：`pip install -r requirements.txt`，另外 `pip install git+https://github.com/esa/tetra3@f9fa2eb9a32a5efc529e2d86f0b59f35b1e9028d`（tetra3 不在 PyPI）
 - 星表数据库不在仓库里，从 Release 下载后放进 `data/`（没有也能跑，只是识别显示"未知"）
 - **不要**在代码里写死本机路径、盘符或个人信息
 - **不要**提交 `gpu_runtime/`（NVIDIA CUDA 运行库，专有许可）、`*.exe`、RAW 素材

@@ -7,7 +7,7 @@ Pillow==12.3.0
 
 # 星场盲解（tetra3，Apache-2.0，© ESA）
 # 注意：tetra3 没有发布到 PyPI，`pip install tetra3` 会 404，必须装源码：
-#   pip install git+https://github.com/esa/tetra3@master
+#   pip install git+https://github.com/esa/tetra3@f9fa2eb9a32a5efc529e2d86f0b59f35b1e9028d
 # 它依赖 numpy / scipy / scikit-image。
 
 # 可选：把文件夹拖进界面（没有也能用，只是少一个拖拽）

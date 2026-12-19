@@ -163,4 +163,21 @@ def test_stretch_is_monotonic():
     return "输出 0~1，背景以上秩相关 %.5f，动态范围 %.2f" % (rho, float(dst.max() - dst.min()))
 
 
+
+def test_cfa_plane_order():
+    assert G.cfa_planes(None) == [(0, 0), (0, 1), (1, 0), (1, 1)]
+    assert G.cfa_planes([[0, 1], [3, 2]], b"RGBG") == [(0, 0), (0, 1), (1, 0), (1, 1)]   # RGGB
+    assert G.cfa_planes([[1, 0], [2, 1]], b"RGBG") == [(0, 1), (0, 0), (1, 1), (1, 0)]   # GRBG
+    assert G.cfa_planes([[1, 2], [0, 1]], b"RGBG") == [(1, 0), (0, 0), (1, 1), (0, 1)]   # GBRG
+    assert G.cfa_planes([[2, 1], [1, 0]], b"RGBG") == [(1, 1), (0, 1), (1, 0), (0, 0)]   # BGGR
+    try:
+        G.cfa_planes(np.zeros((6, 6), int), b"RGBG")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("6x6（X-Trans）排列应报错")
+    return "四种 Bayer 排列的 R/G/G/B 位置都正确，X-Trans 明确报错"
+
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

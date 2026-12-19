@@ -25,7 +25,7 @@ can be left on auto.
 
 | Area | What it does |
 |---|---|
-| Input | Sony ARW, plus DNG / CR2 / NEF (via LibRaw); lights, darks, flats |
+| Input | Sony ARW, plus DNG / CR2 / NEF (via LibRaw); the four 2×2 Bayer layouts are read from `raw_pattern`; lights, darks, flats |
 | Calibration | Master dark (4σ clipped mean); master flat normalised per CFA plane |
 | Registration | Star detection + triangle-invariant matching + similarity transform (shift / rotation / scale) |
 | Stacking | Two-pass κσ rejection, single-pass online rejection, GPU (CuPy, hand-written Catmull-Rom) |
@@ -48,7 +48,8 @@ deep-sky-stacker/
 │   └─ astro_stack_gui.py      main program (GUI + CLI, single file)
 ├─ tests/
 │   ├─ run_tests.py            test entry point (unit + optional end-to-end)
-│   └─ test_units.py           unit tests for pure functions and numeric stages
+│   ├─ test_units.py           unit tests for pure functions and numeric stages
+│   └─ test_stacking.py        synthetic CFA frames, all three stacking paths
 ├─ tools/
 │   ├─ build_objects.py        builds data/objects.json from OpenNGC
 │   └─ build_db_narrow.py      generates the narrow-field star database
@@ -243,7 +244,7 @@ Without it the program stacks on the CPU with full functionality.
 git clone https://github.com/MRZH-shion/deep-sky-stacker.git
 cd deep-sky-stacker
 pip install -r requirements.txt
-pip install git+https://github.com/esa/tetra3@master
+pip install git+https://github.com/esa/tetra3@f9fa2eb9a32a5efc529e2d86f0b59f35b1e9028d
 ```
 
 `tetra3` (blind plate solving) is not on PyPI, so it needs its own line.
@@ -355,6 +356,8 @@ redistributed separately). For GPU mode install it yourself: `pip install cupy-c
 
 ## Known limitations
 
+- CFA support is 2×2 Bayer only (RGGB/GRBG/GBRG/BGGR); X-Trans raises a clear error instead of producing wrong colours
+- Black level is not read (the background zero relies on darks or later subtraction); bit depth is scaled from the RAW white_level
 - Plate solving covers fields between **4° and 30°** diagonal; narrower or wider fields need
   the manual object setting
 - Star removal is a classical algorithm (no AI); very bright stars with large halos may leave

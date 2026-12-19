@@ -473,6 +473,31 @@ def _warp_order(o):
         return 3
 
 
+def cfa_planes(pattern=None, color_desc="RGBG"):
+    """由 rawpy 的 raw_pattern / color_desc 推出叠加用的平面顺序 [R, G1, G2, B]。
+
+    返回 [(oy, ox), ...] 四项，分别对应 R / 两个 G / B 在 2x2 CFA 里的位置。
+    没有 pattern 信息时沿用 RGGB。非 2x2 排列（X-Trans 等）抛 ValueError。
+    """
+    if pattern is None:
+        return [(0, 0), (0, 1), (1, 0), (1, 1)]
+    pat = np.asarray(pattern)
+    if pat.shape != (2, 2):
+        raise ValueError("只支持 2x2 Bayer CFA，当前 raw_pattern 形状 %s（X-Trans 等不支持）" % (pat.shape,))
+    if isinstance(color_desc, bytes):
+        color_desc = color_desc.decode("ascii", "ignore")
+    pos = {"R": [], "B": [], "G": []}
+    for oy in (0, 1):
+        for ox in (0, 1):
+            idx = int(pat[oy, ox])
+            ch = color_desc[idx] if 0 <= idx < len(color_desc) else "?"
+            if ch in pos:
+                pos[ch].append((oy, ox))
+    if len(pos["R"]) != 1 or len(pos["B"]) != 1 or len(pos["G"]) != 2:
+        raise ValueError("无法识别的 CFA 排列: pattern=%r color_desc=%r" % (pat.tolist(), color_desc))
+    return [pos["R"][0], pos["G"][0], pos["G"][1], pos["B"][0]]
+
+
 def decode(path):
     with rawpy.imread(str(path)) as raw:
         img = raw.raw_image.copy()
@@ -480,6 +505,14 @@ def decode(path):
         s = raw.sizes
         crop = (int(s.crop_top_margin), int(s.crop_left_margin),
                 int(s.crop_height), int(s.crop_width))
+        try:
+            _planes = cfa_planes(raw.raw_pattern, raw.color_desc)
+        except Exception:
+            raise
+        try:
+            _white = float(raw.white_level)
+        except Exception:
+            _white = 16383.0
         try:
             xyz = np.array(raw.rgb_xyz_matrix, float)[:3, :]   # 相机 RGB -> XYZ
             xyz2srgb = np.array([[3.2404542, -1.5371385, -0.4985314],
@@ -491,7 +524,7 @@ def decode(path):
             rgb_cam = (m / v[:, None]).astype(np.float64)       # 中性灰保持中性
         except Exception:
             rgb_cam = None
-    return img, dict(wb=wb, crop=crop, rgb_cam=rgb_cam)
+    return img, dict(wb=wb, crop=crop, rgb_cam=rgb_cam, planes=_planes, white=_white)
 
 
 def binned_luminance(a):
@@ -2123,6 +2156,8 @@ class Pipeline(object):
         self._weights = None
         self._quals = None
         self._rgb_cam = None
+        self._planes = None
+        self._white = 16383.0
         self._t0 = None
         self._prog = progress or (lambda frac, msg: None)
         self.cancel = cancel or threading.Event()
@@ -2552,13 +2587,16 @@ class Pipeline(object):
                 self._crop = tuple(meta["crop"])
                 self._raw_shape = img.shape
                 self._rgb_cam = meta.get("rgb_cam")
+                self._planes = meta.get("planes")
+                self._white = float(meta.get("white") or 16383.0)
             a = img.astype(np.float32)
             del img
             if dark is not None:
                 a -= dark
             if flat is not None:
                 a /= flat
-            xy, _ = detect_stars(binned_luminance(a), max_stars=400)
+            _sat = 0.79 * float(meta.get("white") or 16383.0)
+            xy, _ = detect_stars(binned_luminance(a), max_stars=400, sat=_sat)
             stars[i, :len(xy)] = xy
             quals[i] = frame_quality(binned_luminance(a), len(xy))
             with lock:
@@ -2734,7 +2772,7 @@ class Pipeline(object):
         idx = np.nonzero(ok)[0]
         nframes = len(idx)
         raw_h, raw_w = self._raw_shape
-        PLANES = [(0, 0), (0, 1), (1, 0), (1, 1)]
+        PLANES = self._planes or [(0, 0), (0, 1), (1, 0), (1, 1)]
         shapes = [(raw_h // 2, raw_w // 2)] * 4
 
         def stack_pass(clip, mean=None, sd=None):
@@ -3055,9 +3093,11 @@ class Pipeline(object):
         ry, rx = y0 // 2, x0 // 2
         planes = [st[i][ry:ry + pr, rx:rx + pc] for i in range(4)]
         H, W = pr * 2, pc * 2
-        G = 0.5 * (self._bilinear_2x(planes[1], 0, 1, H, W) + self._bilinear_2x(planes[2], 1, 0, H, W))
-        Rf = self._bilinear_2x(planes[0], 0, 0, H, W)
-        Bf = self._bilinear_2x(planes[3], 1, 1, H, W)
+        _pl = self._planes or [(0, 0), (0, 1), (1, 0), (1, 1)]
+        G = 0.5 * (self._bilinear_2x(planes[1], _pl[1][0], _pl[1][1], H, W) +
+                   self._bilinear_2x(planes[2], _pl[2][0], _pl[2][1], H, W))
+        Rf = self._bilinear_2x(planes[0], _pl[0][0], _pl[0][1], H, W)
+        Bf = self._bilinear_2x(planes[3], _pl[3][0], _pl[3][1], H, W)
         rgb = np.stack([Rf, G, Bf], axis=2)
         return rgb
 
@@ -3136,7 +3176,7 @@ class Pipeline(object):
             if self._wb is not None and len(self._wb) >= 3 and self._wb[1] > 0:
                 g = self._wb[:3] / self._wb[1]
                 x = x * g[None, None, :]
-        v = x * (65535.0 / 16383.0)
+        v = x * (65535.0 / max(float(getattr(self, "_white", 16383.0)), 1.0))
         lo = float(np.percentile(v, 0.01))
         if lo < 0:
             v = v - lo
@@ -3150,7 +3190,7 @@ class Pipeline(object):
             if self._wb is not None and len(self._wb) >= 3 and self._wb[1] > 0:
                 g = self._wb[:3] / self._wb[1]
                 x = x * g[None, None, :]
-        v = x * (65535.0 / 16383.0)
+        v = x * (65535.0 / max(float(getattr(self, "_white", 16383.0)), 1.0))
         lo = float(np.percentile(v, 0.01))
         if lo < 0:
             # 保留负值对应的暗部信息: 整体抬一个基底, 而不是把负值裁成 0

@@ -18,7 +18,7 @@ python src/astro_stack_gui.py --help
 ```
 
 - Dependencies: `pip install -r requirements.txt`, plus
-  `pip install git+https://github.com/esa/tetra3@master` (tetra3 is not on PyPI)
+  `pip install git+https://github.com/esa/tetra3@f9fa2eb9a32a5efc529e2d86f0b59f35b1e9028d` (tetra3 is not on PyPI)
 - The star databases are not in the repo; download from the Release page into `data/`.
   Without them everything runs, identification just reports "unknown"
 - Do **not** hard-code local paths, drive letters or personal information

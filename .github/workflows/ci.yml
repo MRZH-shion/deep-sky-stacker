@@ -20,7 +20,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install numpy scipy rawpy tifffile pillow pyflakes
           # tetra3 没有发布到 PyPI，只能从源码装
-          pip install git+https://github.com/esa/tetra3@master
+          pip install git+https://github.com/esa/tetra3@f9fa2eb9a32a5efc529e2d86f0b59f35b1e9028d
 
       - name: 语法与静态检查
         run: |

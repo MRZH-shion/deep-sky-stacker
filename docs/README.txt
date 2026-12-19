@@ -3,13 +3,21 @@
 
 目录
 ----
-<安装目录>\
-├─ DeepSkyStacker.exe        图形界面版
-├─ DeepSkyStacker_CLI.exe    命令行版
-├─ gpu_runtime\              GPU 加速所需的 CuPy + CUDA 运行库（2.7 GB，可删）
-├─ dsso_database.npz         星表（目标识别用）
-├─ objects.json              深空天体目录（278 个 Messier/NGC/IC）
-└─ src\astro_stack_gui.py    源码
+发行包有两种形态，功能一致：
+
+  一、onedir（推荐，解压即用，启动快）
+      DeepSkyStacker\DeepSkyStacker.exe       图形界面版
+      DeepSkyStacker\DeepSkyStacker_CLI.exe   命令行版
+      DeepSkyStacker\_internal\              PyInstaller 打包的运行库、raw_r.dll、objects.json
+      DeepSkyStacker_CLI\...                与上面同构
+  二、onefile（单个 exe，每次启动先解压到临时目录）
+      DeepSkyStacker.exe / DeepSkyStacker_CLI.exe
+
+两种形态都把下面两样（可选）放在 exe 同目录：
+      gpu_runtime\     GPU 加速所需的 CuPy + CUDA 运行库（约 2.7 GB，可删）
+      dsso_narrow.npz  窄视场星表（4°~8°，Release 附件，目标识别用）；
+                       中视场 10°~30° 用 tetra3 自带星表，不用另下。
+源码在仓库 src\astro_stack_gui.py，可 pip install -r requirements.txt 直接跑。
 
 叠加方式
 --------

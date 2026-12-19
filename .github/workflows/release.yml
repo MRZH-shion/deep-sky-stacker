@@ -1,0 +1,86 @@
+name: 构建发布包
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install git+https://github.com/esa/tetra3@f9fa2eb9a32a5efc529e2d86f0b59f35b1e9028d
+          pip install tkinterdnd2==0.4.2 pyinstaller==6.22.3
+
+      - name: 自检与单元测试
+        run: |
+          python src/astro_stack_gui.py --selftest
+          python tests/run_tests.py
+
+      - name: 构建四个包（GUI/CLI × onefile/onedir）
+        run: |
+          $common = @("--noconfirm", "--add-data", "data/objects.json;.", "--paths", "src",
+                      "--collect-all", "rawpy", "--collect-all", "tifffile", "--collect-all", "tkinterdnd2",
+                      "--hidden-import", "scipy.ndimage", "--hidden-import", "scipy.spatial",
+                      "--hidden-import", "scipy.interpolate", "--hidden-import", "PIL.Image",
+                      "--hidden-import", "tkinter", "--hidden-import", "tetra3", "--hidden-import", "graphlib",
+                      "--exclude-module", "cupy", "--exclude-module", "cupyx")
+          python -m PyInstaller @common --onedir --windowed --name DeepSkyStacker src/astro_stack_gui.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -m PyInstaller @common --onedir --console --name DeepSkyStacker_CLI src/astro_stack_gui.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -m PyInstaller @common --onefile --windowed --name DeepSkyStacker_onefile src/astro_stack_gui.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -m PyInstaller @common --onefile --console --name DeepSkyStacker_CLI_onefile src/astro_stack_gui.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item dist/DeepSkyStacker_onefile.exe dist/DeepSkyStacker.exe
+          Copy-Item dist/DeepSkyStacker_CLI_onefile.exe dist/DeepSkyStacker_CLI.exe
+          Compress-Archive -Path dist/DeepSkyStacker/* -DestinationPath dist/DeepSkyStacker-onedir.zip
+          Compress-Archive -Path dist/DeepSkyStacker_CLI/* -DestinationPath dist/DeepSkyStacker_CLI-onedir.zip
+
+      - name: 冒烟（构建产物）
+        run: |
+          dist\DeepSkyStacker_CLI\DeepSkyStacker_CLI.exe --selftest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          dist\DeepSkyStacker_CLI.exe --selftest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: 生成 SHA256SUMS
+        run: |
+          $files = @("DeepSkyStacker.exe", "DeepSkyStacker_CLI.exe", "DeepSkyStacker-onedir.zip", "DeepSkyStacker_CLI-onedir.zip")
+          $lines = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash "dist/$f" -Algorithm SHA256).Hash.ToLower(), $f }
+          $lines | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii -NoNewline
+
+      - name: 上传构建产物（workflow_dispatch 时也能下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: |
+            dist/*.zip
+            dist/DeepSkyStacker.exe
+            dist/DeepSkyStacker_CLI.exe
+            dist/SHA256SUMS.txt
+
+      - name: 创建 GitHub Release（仅 tag 触发）
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $note = "由 GitHub Actions 自动构建。" + "`n`n" + "包含 DeepSkyStacker / DeepSkyStacker_CLI 的 onefile 与 onedir 两种形态。" + "`n" + "星表 dsso_narrow.npz 沿用 v1.2.0 的附件（不随本 workflow 重新上传）。"
+          gh release create $tag dist/DeepSkyStacker.exe dist/DeepSkyStacker_CLI.exe dist/DeepSkyStacker-onedir.zip dist/DeepSkyStacker_CLI-onedir.zip dist/SHA256SUMS.txt --title $tag --notes $note
